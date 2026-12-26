@@ -14,6 +14,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The welcome page puts language and starting level beside the live demo, and shows one swapped word as English → the translation, so a first run can set up without scrolling.
 - Skip swapping on a built-in list of editors, webmail, banking and login or checkout pages, where changing the text would get in the way. Documentation sites stay on. The per-site switch still follows only the sites you turned off.
 - Expand the built-in skip list with more webmail, banking and wallet hosts. (#181)
+- The settings page shows the browser’s assigned on/off keyboard shortcut beside the master switch, and hides it when there is no assignment. (#302)
 - The settings page’s Words per page choices show the page cap (15, 30 or 60) and how far apart swaps sit.
 - A "Wrong swap?" link on the word card opens the GitHub report form with the two words and their language filled in. It does not include the sentence or page address. (#105, #229)
 - Export the current language’s Still learning words as Anki cards from the settings page. Each note has a stable id so importing again updates it, tags for the language and Still learning, and a separate reading field when the pack has one (kana for Japanese).
@@ -29,6 +30,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Record a word graduated by review on the review’s local day, keeping known counts and streaks on that day. (#297)
 
+- Close the word card when the page or a scrolling panel moves, or the window is resized, so its arrow no longer points at unrelated text. (#301)
 - A backup file now includes each language's day counts and streaks, so moving to a new browser or profile keeps the streak and this week's counts. Older backup files without them still import, and adding a file's marks combines the days and keeps the higher best streak. (#300)
 
 - Removing a Still learning word in settings keeps keyboard focus on the same action in the next or previous row. (#289)
