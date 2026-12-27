@@ -28,6 +28,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A review answer from a second tab no longer changes a word that is not due again. (#311)
 - Record a word graduated by review on the review’s local day, keeping known counts and streaks on that day. (#297)
 
 - Close the word card when the page or a scrolling panel moves, or the window is resized, so its arrow no longer points at unrelated text. (#301)

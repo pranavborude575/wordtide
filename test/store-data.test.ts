@@ -22,7 +22,7 @@ const { getSettings, setSettings, updateSettings, markWord, reviewWord, getRevie
 const { parseBackup } = await import('../src/lib/backup');
 const { PACKS } = await import('../src/lib/pack');
 const { packKeysStorageKey } = await import('../src/lib/pack-keys');
-const { getActivity, rememberSeen, summarizeActivity } = await import('../src/lib/activity');
+const { getActivity, recordReview, rememberSeen, summarizeActivity } = await import('../src/lib/activity');
 
 beforeEach(() => {
   data.clear();
@@ -197,19 +197,47 @@ describe('reviewing words', () => {
     await markWord('dog', 'learning');
     expect(await reviewWord('en-es', 'dog', true, 1_000)).toBe('schedule');
     expect(await getReview('en-es')).toEqual({ dog: { box: 1, due: 1_000 + DAY } });
-    await reviewWord('en-es', 'dog', true, 2_000);
-    expect((await getReview('en-es')).dog).toEqual({ box: 2, due: 2_000 + 2 * DAY });
-    await reviewWord('en-es', 'dog', false, 3_000);
-    expect((await getReview('en-es')).dog).toEqual({ box: 1, due: 3_000 + DAY });
+    expect(await reviewWord('en-es', 'dog', true, 1_000 + DAY)).toBe('schedule');
+    expect((await getReview('en-es')).dog).toEqual({ box: 2, due: 1_000 + 3 * DAY });
+    expect(await reviewWord('en-es', 'dog', false, 1_000 + 3 * DAY)).toBe('schedule');
+    expect((await getReview('en-es')).dog).toEqual({ box: 1, due: 1_000 + 4 * DAY });
     expect(await getProgress('en-es')).toEqual({ dog: 'learning' });
   });
 
-  it('marks the word known after six passes, drops its schedule, and counts it on the supplied review day', async () => {
-    const reviewStart = new Date(2020, 5, 9, 12).getTime();
-    const graduation = new Date(2020, 5, 10, 12).getTime();
+  it.each([true, false])('ignores a second answer (%s) from a stale review tab until the word is due again', async (gotIt) => {
     await markWord('dog', 'learning');
-    for (let pass = 1; pass <= 5; pass++) expect(await reviewWord('en-es', 'dog', true, reviewStart + pass)).toBe('schedule');
-    expect(await reviewWord('en-es', 'dog', true, graduation)).toBe('graduate');
+    expect(await reviewWord('en-es', 'dog', true, 1_000)).toBe('schedule');
+    const before = structuredClone(data);
+    expect(await reviewWord('en-es', 'dog', gotIt, 1_001)).toBeUndefined();
+    expect(data).toEqual(before);
+    expect(await reviewWord('en-es', 'dog', true, 1_000 + DAY)).toBe('schedule');
+    expect((await getReview('en-es')).dog).toEqual({ box: 2, due: 1_000 + 3 * DAY });
+  });
+
+  it('does not graduate a word early from a stale top-box answer', async () => {
+    await markWord('dog', 'learning');
+    data.set('review:en-es', { dog: { box: 4, due: 1_000 } });
+    expect(await reviewWord('en-es', 'dog', true, 1_000)).toBe('schedule');
+    const before = structuredClone(data);
+    expect(await reviewWord('en-es', 'dog', true, 1_001)).toBeUndefined();
+    expect(data).toEqual(before);
+    expect(await getProgress('en-es')).toEqual({ dog: 'learning' });
+    expect(await reviewWord('en-es', 'dog', true, 1_000 + 16 * DAY)).toBe('graduate');
+    expect(await getProgress('en-es')).toEqual({ dog: 'known' });
+  });
+
+  it('marks the word known after six passes, drops its schedule, and counts it on the supplied review day', async () => {
+    const graduation = new Date(2020, 5, 10, 12).getTime();
+    let now = graduation - 31 * DAY;
+    await markWord('dog', 'learning');
+    for (const interval of [1, 2, 4, 8, 16]) {
+      expect(await reviewWord('en-es', 'dog', true, now)).toBe('schedule');
+      now += interval * DAY;
+    }
+    // The learner reviewed another word on the preceding day.
+    await recordReview('en-es', new Date(2020, 5, 9, 12));
+    expect(now).toBe(graduation);
+    expect(await reviewWord('en-es', 'dog', true, now)).toBe('graduate');
     expect(await getProgress('en-es')).toEqual({ dog: 'known' });
     expect(await getReview('en-es')).toEqual({});
     expect(await getActivity('en-es')).toEqual({
@@ -222,8 +250,10 @@ describe('reviewing words', () => {
     await setSettings({ level: 1 });
     const level1 = [...PACKS['en-es'].entries.values()].filter((entry) => entry.level === 1).slice(0, 10).map((entry) => entry.source);
     for (const word of level1) await markWord(word, 'learning');
-    for (const word of level1) {
-      for (let pass = 1; pass <= 6; pass++) await reviewWord('en-es', word, true, pass);
+    let now = 1;
+    for (const interval of [1, 2, 4, 8, 16, 0]) {
+      for (const word of level1) await reviewWord('en-es', word, true, now);
+      now += interval * DAY;
     }
     expect((await getSettings()).level).toBe(2);
   });

@@ -121,13 +121,15 @@ export function markWord(source: string, state: WordState): Promise<void> {
 }
 
 /**
- * Records one review of a word that is marked as learning. The schedule moves as `grade` says. A word that
+ * Records one review of a due word that is marked as learning. The schedule moves as `grade` says. A word that
  * passes the top box becomes known the way a click on "I know it" does, so the level can go up with it.
  */
 export function reviewWord(pack: PackId, source: string, gotIt: boolean, now = Date.now()): Promise<Outcome['kind'] | undefined> {
   return inOrder(async () => {
     if ((await getProgress(pack))[source] !== 'learning') return undefined;
     const review = await getReview(pack);
+    // Another review tab may already have answered this word since the due list was read.
+    if ((review[source]?.due ?? 0) > now) return undefined;
     const outcome = grade(review[source], gotIt, now);
     if (outcome.kind === 'graduate') {
       await writeMark(pack, source, 'known', now);
