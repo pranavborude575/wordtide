@@ -33,25 +33,52 @@ export { catchUpProgressSync, getSyncMarksEnabled, setSyncMarksEnabled, watchPro
 
 const progressKey = progressLocalKey;
 
-function packKeysStamp(list: string[]): string {
-  return `${list.length}:${list[0] ?? ''}:${list[list.length - 1] ?? ''}`;
+// PACKS holds immutable bundled word lists. Compute a fingerprint once per loaded list, not on each page render.
+const packKeyStamps = new WeakMap<ReadonlyMap<string, unknown>, Promise<string | undefined>>();
+
+/** A short, order-independent fingerprint of the complete set of English sources. */
+function packKeysStamp(entries: ReadonlyMap<string, unknown>): Promise<string | undefined> {
+  if (!globalThis.crypto?.subtle) return Promise.resolve(undefined);
+  const cached = packKeyStamps.get(entries);
+  if (cached) return cached;
+  const stamp = (async () => {
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify([...entries.keys()].sort()));
+      const digest = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+      return `sha256:${Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+    } catch {
+      // A context without Web Crypto can compare the cached keys directly.
+      return undefined;
+    }
+  })();
+  packKeyStamps.set(entries, stamp);
+  return stamp;
 }
 
 /**
  * Writes this pack's English sources so the toolbar badge can skip words that left the list, without
- * loading PACKS in the background. No-op when storage already has the same list. The stamp does not
- * depend on key order, so a storage round-trip cannot loop the write.
+ * loading PACKS in the background. The stamp covers every source, independent of key order. If Web
+ * Crypto is unavailable, compare the stored keys directly instead of falling back to a lossy stamp.
  */
 async function cachePackKeys(pack: PackId): Promise<void> {
   const key = packKeysStorageKey(pack);
   const stampKey = `${key}#`;
-  const list = [...PACKS[pack].entries.keys()];
-  const stamp = packKeysStamp(list);
-  const stored = await browser.storage.local.get(stampKey);
-  if (stored[stampKey] === stamp) return;
+  const entries = PACKS[pack].entries;
+  const stamp = await packKeysStamp(entries);
+  if (stamp !== undefined) {
+    if ((await browser.storage.local.get(stampKey))[stampKey] === stamp) return;
+  } else {
+    const stored: unknown = (await browser.storage.local.get(key))[key];
+    if (typeof stored === 'object' && stored !== null && !Array.isArray(stored)) {
+      const cached = stored as Record<string, unknown>;
+      const words = Object.keys(cached);
+      if (words.length === entries.size && words.every((word) => cached[word] === 1 && entries.has(word))) return;
+    }
+  }
   const keys: Record<string, 1> = {};
-  for (const word of list) keys[word] = 1;
-  await browser.storage.local.set({ [key]: keys, [stampKey]: stamp });
+  for (const word of entries.keys()) keys[word] = 1;
+  // If we cannot fingerprint these keys, invalidate a stamp from any other context in the same write.
+  await browser.storage.local.set({ [key]: keys, [stampKey]: stamp ?? '' });
 }
 
 /** Settings plus a copy of the current pack's English sources for the toolbar badge. */

@@ -1,6 +1,8 @@
 // @ts-expect-error the extension tsconfig has no Node types; vitest runs this file in Node
 import { readFileSync } from 'node:fs';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+// @ts-expect-error the extension tsconfig has no Node types; vitest runs this file in Node
+import { webcrypto } from 'node:crypto';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { packKeysStorageKey } from '../src/lib/pack-keys';
 import { dueCount } from '../src/lib/review';
 
@@ -81,6 +83,8 @@ vi.mock('wxt/browser', () => ({
 
 const { BADGE_BACKGROUND, BADGE_TEXT_COLOR, badgeFromDue, refreshBadge, watchBadge } = await import('../src/lib/badge');
 const { getSettings } = await import('../src/lib/settings-sync');
+const { getSettings: getSettingsAndCachePackKeys } = await import('../src/lib/store');
+const { PACKS } = await import('../src/lib/pack');
 const { localProgress, localReview } = await import('../src/lib/progress-sync');
 
 function seed(options: {
@@ -117,6 +121,8 @@ beforeEach(() => {
   painted.title = '';
   packKeysGate = undefined;
 });
+
+afterEach(() => vi.unstubAllGlobals());
 
 describe('badgeFromDue', () => {
   it('is blank when wordtide is off or nothing is due', () => {
@@ -234,6 +240,132 @@ describe('refreshBadge', () => {
     data.set(packKeysStorageKey('en-es'), PACK_KEYS['en-es']);
     await refreshBadge(NOW);
     expect(painted.text).toBe('1');
+  });
+
+  it('refreshes the badge cache when an update replaces a middle word', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const key = packKeysStorageKey('en-es');
+    const words = [...PACKS['en-es'].entries.keys()];
+    const middle = Math.floor(words.length / 2);
+    const added = words[middle];
+    if (added === undefined) throw new Error('Expected a middle source word');
+    const removed = 'wordtideobsoleteword';
+    expect(words).not.toContain(removed);
+    const oldWords = [...words];
+    oldWords[middle] = removed;
+    seed({ progress: { [added]: 'learning' }, packKeys: Object.fromEntries(oldWords.map((word) => [word, 1] as const)) });
+    // The old stamp has identical length and endpoints, despite a different English source in the middle.
+    data.set(`${key}#`, `${oldWords.length}:${oldWords[0]}:${oldWords[oldWords.length - 1]}`);
+
+    await refreshBadge(NOW);
+    expect(painted.text).toBe('');
+    await getSettingsAndCachePackKeys();
+    await refreshBadge(NOW);
+    expect(painted.text).toBe('1');
+    expect(Object.keys(data.get(key) as object)).toEqual(words);
+    expect(data.get(`${key}#`)).toMatch(/^sha256:[0-9a-f]{64}$/);
+
+    data.set('progress:en-es', { [removed]: 'learning' });
+    await refreshBadge(NOW);
+    expect(painted.text).toBe('');
+  });
+
+  it('changes a fingerprint when another update replaces a middle word', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const key = packKeysStorageKey('en-es');
+    const entries = PACKS['en-es'].entries;
+    const words = [...entries];
+    const middle = Math.floor(words.length / 2);
+    const middleEntry = words[middle];
+    if (middleEntry === undefined) throw new Error('Expected a middle source word');
+    const [added, entry] = middleEntry;
+    const removed = 'wordtideobsoleteword';
+    words[middle] = [removed, { ...entry, source: removed }];
+    seed({ progress: { [added]: 'learning' }, packKeys: null });
+    try {
+      PACKS['en-es'].entries = new Map(words);
+      await getSettingsAndCachePackKeys();
+      const previous = data.get(`${key}#`);
+      expect(previous).toMatch(/^sha256:[0-9a-f]{64}$/);
+      await refreshBadge(NOW);
+      expect(painted.text).toBe('');
+
+      PACKS['en-es'].entries = entries;
+      await getSettingsAndCachePackKeys();
+      expect(data.get(`${key}#`)).not.toBe(previous);
+      await refreshBadge(NOW);
+      expect(painted.text).toBe('1');
+    } finally {
+      PACKS['en-es'].entries = entries;
+    }
+  });
+
+  it('does not rewrite a cache when the same pack words are reordered', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const key = packKeysStorageKey('en-es');
+    const entries = PACKS['en-es'].entries;
+    const digest = vi.spyOn(webcrypto.subtle, 'digest');
+    try {
+      PACKS['en-es'].entries = new Map(entries);
+      await getSettingsAndCachePackKeys();
+      const stamp = data.get(`${key}#`);
+      expect(stamp).toMatch(/^sha256:[0-9a-f]{64}$/);
+      const stored = data.get(key);
+      expect(digest).toHaveBeenCalledTimes(1);
+      await getSettingsAndCachePackKeys();
+      expect(digest).toHaveBeenCalledTimes(1);
+      expect(data.get(key)).toBe(stored);
+
+      PACKS['en-es'].entries = new Map([...entries].reverse());
+      await getSettingsAndCachePackKeys();
+      expect(digest).toHaveBeenCalledTimes(2);
+      expect(data.get(`${key}#`)).toBe(stamp);
+      expect(data.get(key)).toBe(stored);
+      await getSettingsAndCachePackKeys();
+      expect(digest).toHaveBeenCalledTimes(2);
+      expect(data.get(key)).toBe(stored);
+    } finally {
+      PACKS['en-es'].entries = entries;
+      digest.mockRestore();
+    }
+  });
+
+  it('compares the cached membership when Web Crypto is unavailable', async () => {
+    vi.stubGlobal('crypto', {});
+    const key = packKeysStorageKey('en-es');
+    const words = [...PACKS['en-es'].entries.keys()];
+    const middle = Math.floor(words.length / 2);
+    const added = words[middle];
+    if (added === undefined) throw new Error('Expected a middle source word');
+    const oldWords = [...words];
+    oldWords[middle] = 'wordtideobsoleteword';
+    seed({ progress: { [added]: 'learning' }, packKeys: Object.fromEntries(oldWords.map((word) => [word, 1] as const)) });
+    data.set(`${key}#`, 'sha256:outdated');
+    await getSettingsAndCachePackKeys();
+    await refreshBadge(NOW);
+    expect(painted.text).toBe('1');
+    expect(Object.keys(data.get(key) as object)).toEqual(words);
+    expect(data.get(`${key}#`)).toBe('');
+
+    const reversed = Object.fromEntries([...words].reverse().map((word) => [word, 1] as const));
+    data.set(key, reversed);
+    await getSettingsAndCachePackKeys();
+    expect(data.get(key)).toBe(reversed);
+
+    data.set(key, ['invalid']);
+    await getSettingsAndCachePackKeys();
+    expect(Object.keys(data.get(key) as object)).toEqual(words);
+  });
+
+  it('rebuilds missing pack keys even if an old matching stamp is present', async () => {
+    vi.stubGlobal('crypto', webcrypto);
+    const key = packKeysStorageKey('en-es');
+    const words = [...PACKS['en-es'].entries.keys()];
+    seed({ packKeys: null });
+    data.set(`${key}#`, `${words.length}:${words[0]}:${words[words.length - 1]}`);
+
+    await getSettingsAndCachePackKeys();
+    expect(Object.keys(data.get(key) as object)).toEqual(words);
   });
 
   it('drops a slower refresh that a newer one has already replaced', async () => {

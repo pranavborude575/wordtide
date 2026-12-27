@@ -41,6 +41,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - URLs and file paths wrapped in parentheses, quotes or angle brackets (and Markdown links) are left as written instead of having words inside them swapped. (#237)
 
 - The toolbar due-count badge reads marks from storage instead of loading the word lists into the background script. Words that are no longer in the pack do not count, matching the review page.
+- Refresh the toolbar badge’s word-list cache when a list update replaces words without changing its size. (#312)
 - Keep swapped words visible in forced-colors (high contrast) mode. (#110)
 - French UI includes the skip-page popup note (`popupSkipNote`).
 - The popup now says when the page is on a built-in skip host or path (webmail, banks, editors, sign-in or checkout) and disables the per-site switch, which would otherwise do nothing. (#188)
